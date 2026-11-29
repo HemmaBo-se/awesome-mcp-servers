@@ -118,6 +118,23 @@ jobs:
             const duplicateUrls = [];
             const nonGithubUrls = [];
 
+            const parseHttpUrl = rawUrl => {
+              if (/[\s\u0000-\u001F\u007F-\u009F]/u.test(rawUrl)) {
+                return null;
+              }
+
+              try {
+                const parsedUrl = new URL(rawUrl);
+                return ['http:', 'https:'].includes(parsedUrl.protocol) ? parsedUrl : null;
+              } catch {
+                return null;
+              }
+            };
+
+            // Encode every character so contributor-controlled URLs remain inert text.
+            const renderInertUrl = rawUrl =>
+              `<code>${[...rawUrl].map(character => `&#${character.codePointAt(0)};`).join('')}</code>`;
+
             // Check for non-GitHub URLs in added entry lines (list items with markdown links)
             const allAddedEntryLines = files
               .filter(f => f.patch)
@@ -127,11 +144,14 @@ jobs:
 
             for (const line of allAddedEntryLines) {
               // Extract the primary link URL (first markdown link)
-              const linkMatch = line.match(/\]\((https?:\/\/[^)]+)\)/);
+              const linkMatch = line.match(/\]\((https?:\/\/[^)]*)\)/);
               if (linkMatch) {
-                const url = linkMatch[1];
-                if (!url.startsWith('https://github.com/')) {
-                  nonGithubUrls.push(url);
+                const rawUrl = linkMatch[1];
+                const parsedUrl = parseHttpUrl(rawUrl);
+                if (!parsedUrl) {
+                  nonGithubUrls.push(null);
+                } else if (!rawUrl.startsWith('https://github.com/')) {
+                  nonGithubUrls.push(rawUrl);
                 }
               }
             }
@@ -356,7 +376,11 @@ jobs:
             if (!allGithub) {
               const marker = '<!-- url-check -->';
               if (!comments.some(c => c.body.includes(marker))) {
-                const urls = nonGithubUrls.map(u => `- ${u}`).join('\n');
+                const urls = nonGithubUrls.map(url =>
+                  url === null
+                    ? '- Invalid URL in an added entry.'
+                    : `- ${renderInertUrl(url)}`
+                ).join('\n');
                 await github.rest.issues.createComment({
                   owner,
                   repo,
